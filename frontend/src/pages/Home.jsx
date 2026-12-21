@@ -1,3 +1,7 @@
+
+import { useEffect } from 'react'
+import { useLocation } from 'react-router-dom'
+
 import Navbar from '../components/Navbar'
 import Hero from '../components/Hero'
 import SectionHeading from '../components/SectionHeading'
@@ -10,6 +14,21 @@ import Footer from '../components/Footer'
 import { events } from '../data/events'
 
 function Home() {
+  const location = useLocation()
+
+  useEffect(() => {
+    if (!location.hash) return
+
+    const targetId = location.hash.slice(1)
+
+    requestAnimationFrame(() => {
+      document.getElementById(targetId)?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      })
+    })
+  }, [location.hash])
+
   return (
     <div className="min-h-screen bg-obsidian text-white">
       <Navbar />
@@ -18,7 +37,10 @@ function Home() {
         <Hero />
 
         {/* EVENTS SECTION */}
-        <section id="events" className="mx-auto max-w-7xl px-6 py-24">
+        <section
+          id="events"
+          className="mx-auto max-w-7xl scroll-mt-24 px-6 py-24"
+        >
           <SectionHeading
             eyebrow="Discover"
             title="Upcoming Experiences"

@@ -17,7 +17,7 @@ const pillars = [
 
 function About() {
   return (
-    <section id="about" className="mx-auto max-w-7xl px-6 py-24">
+    <section id="about" className="mx-auto max-w-7xl scroll-mt-24 px-6 py-24">
       <SectionHeading eyebrow="About" title="About Ventra" />
 
       <div className="grid gap-16 lg:grid-cols-2">
