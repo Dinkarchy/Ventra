@@ -1,59 +1,143 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import {
-  AlertCircle,
-  ArrowLeft,
-  ArrowUpRight,
-  CalendarDays,
-  Check,
-  Clock,
-  MapPin,
-} from 'lucide-react'
+import { ArrowLeft, Calendar, CheckCircle2, MapPin, RefreshCw } from 'lucide-react'
 import Navbar from '../components/Navbar'
 import Footer from '../components/Footer'
-import SeatMap from '../components/SeatMap'
-import { events } from '../data/events'
-import { formatLongDate } from '../utils/dates'
+import { fetchPublicEventById, fetchPublicEventSeats } from '../services/eventApi'
+import { registerForEvent } from '../services/registrationApi'
 
-const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const MAX_SEATS = 5
-
-const inputStyle =
-  'w-full border bg-obsidian px-4 py-4 text-white placeholder:text-white/30 transition-colors duration-200 focus:border-flame focus:outline-none'
-
-const labelStyle =
-  'mb-2 block text-xs font-semibold uppercase tracking-[0.2em] text-white/60'
 
 function EventDetails() {
   const { id } = useParams()
-  const event = events.find((item) => item.id === Number(id))
 
-  const [name, setName] = useState('')
-  const [email, setEmail] = useState('')
+  const [event, setEvent] = useState(null)
+  const [seatsData, setSeatsData] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
   const [selectedSeats, setSelectedSeats] = useState([])
-  const [errors, setErrors] = useState({})
-  const [submitted, setSubmitted] = useState(false)
+  const [attendeeName, setAttendeeName] = useState('')
+  const [attendeeEmail, setAttendeeEmail] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [bookingError, setBookingError] = useState('')
+  const [confirmation, setConfirmation] = useState(null)
 
-  // Event not found
-  if (!event) {
+  const loadEventAndSeats = useCallback(async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const [evtRes, seatsRes] = await Promise.all([
+        fetchPublicEventById(id),
+        fetchPublicEventSeats(id),
+      ])
+      setEvent(evtRes.event)
+      setSeatsData(seatsRes)
+    } catch (err) {
+      setError(err.response?.data?.message || 'Event not found or unavailable.')
+    } finally {
+      setLoading(false)
+    }
+  }, [id])
+
+  useEffect(() => {
+    loadEventAndSeats()
+  }, [loadEventAndSeats])
+
+  const bookedSet = useMemo(
+    () => new Set(seatsData?.booked_seats || []),
+    [seatsData]
+  )
+
+  const rows = useMemo(() => {
+    if (!seatsData?.seating_config) return []
+    const { rows: rowCount, seats_per_row: perRow } = seatsData.seating_config
+    const list = []
+    for (let r = 0; r < rowCount; r += 1) {
+      const letter = String.fromCharCode(65 + r)
+      const seats = []
+      for (let s = 1; s <= perRow; s += 1) {
+        seats.push(`${letter}${s}`)
+      }
+      list.push({ letter, seats })
+    }
+    return list
+  }, [seatsData])
+
+  const toggleSeat = (label) => {
+    if (bookedSet.has(label) || confirmation) return
+    setBookingError('')
+    setSelectedSeats((prev) => {
+      if (prev.includes(label)) {
+        return prev.filter((s) => s !== label)
+      }
+      if (prev.length >= MAX_SEATS) {
+        setBookingError(`You can select at most ${MAX_SEATS} seats per registration.`)
+        return prev
+      }
+      return [...prev, label]
+    })
+  }
+
+  const handleRegister = async (e) => {
+    e.preventDefault()
+    setBookingError('')
+
+    if (!attendeeName.trim() || !attendeeEmail.trim()) {
+      setBookingError('Please enter your name and email address.')
+      return
+    }
+    if (selectedSeats.length === 0) {
+      setBookingError('Please select at least 1 seat.')
+      return
+    }
+
+    setSubmitting(true)
+    try {
+      const res = await registerForEvent(id, {
+        attendee_name: attendeeName.trim(),
+        attendee_email: attendeeEmail.trim(),
+        seats: selectedSeats,
+      })
+      setConfirmation(res)
+      setSelectedSeats([])
+      await loadEventAndSeats()
+    } catch (err) {
+      const msg = err.response?.data?.message || 'Registration failed. Please try again.'
+      setBookingError(msg)
+      if (err.response?.status === 409) {
+        setSelectedSeats([])
+        await loadEventAndSeats()
+      }
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  if (loading && !event) {
     return (
       <div className="min-h-screen bg-obsidian text-white">
         <Navbar />
-        <main className="mx-auto max-w-3xl px-6 py-32 text-center">
-          <p className="text-xs font-semibold uppercase tracking-[0.3em] text-flame">
-            404
-          </p>
-          <h1 className="mt-6 font-display text-5xl font-extrabold uppercase leading-[0.95] tracking-tighter sm:text-6xl">
-            Event not found<span className="text-flame">.</span>
-          </h1>
-          <p className="mt-6 text-white/60">
-            This event does not exist or is no longer listed.
-          </p>
+        <main className="mx-auto max-w-6xl px-6 py-24 text-center text-white/50">
+          Loading event details...
+        </main>
+        <Footer />
+      </div>
+    )
+  }
+
+  if (error || !event) {
+    return (
+      <div className="min-h-screen bg-obsidian text-white">
+        <Navbar />
+        <main className="mx-auto max-w-3xl px-6 py-24 text-center">
+          <p className="text-flame">{error || 'Event not found.'}</p>
           <Link
-            to="/#events"
-            className="mt-10 inline-flex items-center gap-2 rounded-full bg-flame px-8 py-4 font-semibold text-white transition-colors duration-200 hover:bg-white hover:text-obsidian"
+            to="/"
+            className="mt-6 inline-flex items-center gap-2 border border-white/15 px-5 py-2.5 text-xs font-semibold uppercase tracking-[0.2em] hover:border-flame hover:text-flame"
           >
-            Browse events
+            <ArrowLeft className="h-4 w-4" />
+            Back to Events
           </Link>
         </main>
         <Footer />
@@ -61,299 +145,234 @@ function EventDetails() {
     )
   }
 
-  const soldOut = event.spotsLeft === 0
-  const almostFull = !soldOut && event.spotsLeft <= 20
-  const filledPercent = Math.round(
-    ((event.capacity - event.spotsLeft) / event.capacity) * 100
-  )
-
-  const toggleSeat = (seatId) => {
-    setSubmitted(false)
-    setErrors((current) => ({ ...current, seats: undefined }))
-    setSelectedSeats((current) => {
-      if (current.includes(seatId)) {
-        return current.filter((s) => s !== seatId)
-      }
-      if (current.length >= MAX_SEATS) {
-        return current
-      }
-      return [...current, seatId]
-    })
-  }
-
-  const validate = () => {
-    const next = {}
-
-    if (!name.trim()) {
-      next.name = 'Enter your full name.'
-    }
-
-    if (!email.trim()) {
-      next.email = 'Enter your email address.'
-    } else if (!emailPattern.test(email.trim())) {
-      next.email = 'Enter a valid email address.'
-    }
-
-    if (selectedSeats.length === 0) {
-      next.seats = 'Select at least one seat above.'
-    }
-
-    return next
-  }
-
-  const handleSubmit = (e) => {
-    e.preventDefault()
-    const next = validate()
-    setErrors(next)
-
-    // Frontend only: the registration route does not exist yet.
-    setSubmitted(Object.keys(next).length === 0)
-  }
+  const config = seatsData?.seating_config
+  const premiumSet = new Set(config?.premium_rows || [])
+  const accessibleSet = new Set(config?.accessible_seats || [])
+  const perRow = config?.seats_per_row || 12
+  const aisleAfter = config?.has_center_aisle ? Math.floor(perRow / 2) : -1
 
   return (
     <div className="min-h-screen bg-obsidian text-white">
       <Navbar />
 
-      <main>
-        {/* Header */}
-        <section className="border-b border-white/10">
-          <div className="mx-auto max-w-7xl px-6 pb-16 pt-10 sm:pb-20">
-            <Link
-              to="/#events"
-              className="inline-flex items-center gap-2 text-sm font-medium text-white/60 transition-colors duration-200 hover:text-flame"
-            >
-              <ArrowLeft size={16} aria-hidden="true" />
-              All events
-            </Link>
-
-            <p className="mt-12 flex items-center gap-4 text-xs font-semibold uppercase tracking-[0.3em] text-flame sm:text-sm">
-              <span aria-hidden="true" className="h-px w-12 bg-flame" />
-              {event.category}
-            </p>
-
-            <h1 className="mt-6 max-w-5xl font-display text-[clamp(2.5rem,8vw,6.5rem)] font-extrabold uppercase leading-[0.92] tracking-tighter">
-              {event.title}
-              <span className="text-flame">.</span>
-            </h1>
-
-            <ul className="mt-10 flex flex-col gap-4 text-white/70 sm:flex-row sm:flex-wrap sm:gap-x-10">
-              <li className="flex items-center gap-3">
-                <CalendarDays size={18} className="text-flame" aria-hidden="true" />
-                {formatLongDate(event.date)}
-              </li>
-              <li className="flex items-center gap-3">
-                <Clock size={18} className="text-flame" aria-hidden="true" />
-                {event.time}
-              </li>
-              <li className="flex items-center gap-3">
-                <MapPin size={18} className="text-flame" aria-hidden="true" />
-                {event.location}
-              </li>
-            </ul>
-          </div>
-        </section>
-
-        {/* Seat selection */}
-        <section
-          id="seats"
-          className="overflow-hidden border-b border-white/10 bg-charcoal"
+      <main className="mx-auto max-w-7xl px-6 py-16">
+        <Link
+          to="/"
+          className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.2em] text-white/60 hover:text-flame"
         >
-          <div className="mx-auto max-w-5xl px-6 py-20">
-            <h2 className="font-display text-sm font-extrabold uppercase tracking-[0.3em] text-flame">
-              Choose your seats
-            </h2>
+          <ArrowLeft className="h-4 w-4" />
+          All Events
+        </Link>
 
-            <div className="mt-10">
-              {soldOut ? (
-                <p className="border border-white/10 px-4 py-4 text-white/60">
-                  This event is sold out, so seat selection is closed.
-                </p>
-              ) : (
-                <SeatMap
-                  eventId={event.id}
-                  filledPercent={filledPercent}
-                  selected={selectedSeats}
-                  onToggle={toggleSeat}
-                  max={MAX_SEATS}
-                />
+        {/* Event Header */}
+        <div className="mt-8 border-b border-white/10 pb-8">
+          <p className="text-xs font-semibold uppercase tracking-[0.25em] text-flame">
+            {event.seating_mode === 'standard' ? 'Standard Seating' : 'Custom Seating'}
+          </p>
+          <h1 className="mt-3 font-display text-4xl font-extrabold uppercase md:text-5xl">
+            {event.title}
+          </h1>
+          <p className="mt-4 max-w-3xl leading-relaxed text-white/70">{event.description}</p>
+          <div className="mt-6 flex flex-wrap gap-6 text-sm text-white/70">
+            <span className="inline-flex items-center gap-2">
+              <Calendar className="h-4 w-4 text-flame" />
+              {new Date(event.starts_at).toLocaleString('en-US', {
+                dateStyle: 'medium',
+                timeStyle: 'short',
+                timeZone: event.timezone || 'Asia/Kolkata',
+              })}{' '}
+              ({event.timezone || 'Asia/Kolkata'})
+            </span>
+            <span className="inline-flex items-center gap-2">
+              <MapPin className="h-4 w-4 text-flame" />
+              {event.venue}
+            </span>
+            <span>
+              {seatsData?.available_count ?? event.available_seat_count} /{' '}
+              {seatsData?.capacity ?? event.capacity} seats available
+            </span>
+          </div>
+        </div>
+
+        {/* Main Grid: Seat Map + Registration Form */}
+        <div className="mt-12 grid gap-10 lg:grid-cols-3">
+          {/* Seat Map */}
+          <div className="lg:col-span-2 border border-white/10 bg-charcoal p-6">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <h2 className="font-display text-xl font-bold uppercase">Select Your Seats</h2>
+              <button
+                type="button"
+                onClick={loadEventAndSeats}
+                className="inline-flex items-center gap-1.5 border border-white/15 px-3 py-1.5 text-xs font-semibold text-white/70 hover:border-flame hover:text-flame"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Refresh Seats
+              </button>
+            </div>
+
+            {/* Legend */}
+            <div className="mt-4 flex flex-wrap gap-4 text-xs text-white/60">
+              <span className="inline-flex items-center gap-2">
+                <span className="h-3 w-3 border border-white/30 bg-obsidian" /> Available
+              </span>
+              {premiumSet.size > 0 && (
+                <span className="inline-flex items-center gap-2">
+                  <span className="h-3 w-3 border border-[#F2B84B] bg-[#F2B84B]/20" /> Premium (A–B)
+                </span>
               )}
+              <span className="inline-flex items-center gap-2">
+                <span className="h-3 w-3 bg-flame" /> Selected
+              </span>
+              <span className="inline-flex items-center gap-2">
+                <span className="h-3 w-3 bg-white/15" /> Booked
+              </span>
+            </div>
+
+            <div className="mt-6 border border-white/10 bg-obsidian py-2 text-center text-[11px] font-semibold uppercase tracking-[0.3em] text-white/40">
+              Stage / Screen
+            </div>
+
+            <div className="mt-6 space-y-2 overflow-x-auto pb-2">
+              {rows.map((row) => {
+                const isPremiumRow = premiumSet.has(row.letter)
+                return (
+                  <div key={row.letter} className="flex items-center gap-2">
+                    <span className="w-5 text-xs font-bold text-white/50">{row.letter}</span>
+                    <div className="flex items-center gap-1.5">
+                      {row.seats.map((label, idx) => {
+                        const isBooked = bookedSet.has(label)
+                        const isSelected = selectedSeats.includes(label)
+                        const isAccessible = accessibleSet.has(label)
+
+                        return (
+                          <div key={label} className="flex items-center">
+                            <button
+                              type="button"
+                              disabled={isBooked}
+                              onClick={() => toggleSeat(label)}
+                              title={isAccessible ? `${label} (Accessible)` : label}
+                              className={`h-8 w-8 text-[11px] font-semibold transition-colors ${
+                                isBooked
+                                  ? 'cursor-not-allowed bg-white/10 text-white/25'
+                                  : isSelected
+                                  ? 'bg-flame text-white'
+                                  : isPremiumRow
+                                  ? 'border border-[#F2B84B]/70 bg-[#F2B84B]/10 text-[#F2B84B] hover:bg-[#F2B84B]/25'
+                                  : 'border border-white/20 bg-charcoal text-white/80 hover:border-flame'
+                              }`}
+                            >
+                              {label}
+                            </button>
+                            {aisleAfter > 0 && idx + 1 === aisleAfter && <div className="w-4" />}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )
+              })}
             </div>
           </div>
-        </section>
 
-        {/* Body */}
-        <section className="mx-auto grid max-w-7xl gap-16 px-6 py-20 lg:grid-cols-[1.4fr_1fr]">
-          {/* Left: about */}
-          <div>
-            <h2 className="font-display text-sm font-extrabold uppercase tracking-[0.3em] text-flame">
-              About this event
-            </h2>
-
-            <p className="mt-6 font-display text-2xl font-semibold leading-snug sm:text-3xl">
-              {event.description}
-            </p>
-
-            <p className="mt-8 max-w-2xl text-lg leading-relaxed text-white/60">
-              {event.about}
-            </p>
-
-            <h2 className="mt-16 font-display text-sm font-extrabold uppercase tracking-[0.3em] text-flame">
-              What to expect
-            </h2>
-
-            <ul className="mt-6 divide-y divide-white/10 border-y border-white/10">
-              {event.highlights.map((item) => (
-                <li key={item} className="flex items-center gap-4 py-5">
-                  <Check size={18} className="shrink-0 text-flame" aria-hidden="true" />
-                  <span className="text-white/80">{item}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          {/* Right: registration */}
-          <aside className="lg:sticky lg:top-24 lg:self-start">
-            <div className="border border-white/10 bg-charcoal p-7 sm:p-8">
-              <h2 className="font-display text-2xl font-extrabold uppercase">
-                Register
-              </h2>
-
-              {/* Capacity */}
-              <div className="mt-6">
-                <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider">
-                  <span className={soldOut || almostFull ? 'text-flame' : 'text-white/50'}>
-                    {soldOut
-                      ? 'Sold out'
-                      : almostFull
-                        ? `Almost full · ${event.spotsLeft} left`
-                        : `${event.spotsLeft} spots left`}
-                  </span>
-                  <span className="text-white/30">of {event.capacity}</span>
+          {/* Registration / Confirmation Panel */}
+          <div className="border border-white/10 bg-charcoal p-6">
+            {confirmation ? (
+              <div className="space-y-4">
+                <div className="flex items-center gap-2 text-emerald-400">
+                  <CheckCircle2 className="h-6 w-6" />
+                  <h2 className="font-display text-xl font-bold uppercase">Booking Confirmed</h2>
                 </div>
-                <div className="mt-2 h-1 w-full bg-white/10">
-                  <div
-                    className="h-full bg-flame transition-all duration-500"
-                    style={{ width: `${filledPercent}%` }}
-                  />
-                </div>
-              </div>
-
-              {soldOut ? (
-                <p className="mt-8 border border-white/10 px-4 py-4 text-white/60">
-                  This event is sold out. Check back for other events on the
-                  home page.
+                <p className="text-sm text-white/70">
+                  Registration ID: <span className="font-mono text-white">#{confirmation.registration.id}</span>
                 </p>
-              ) : (
-                <form onSubmit={handleSubmit} noValidate className="mt-8 space-y-6">
-                  {/* Selected seats */}
-                  <div>
-                    <p className={labelStyle}>Your seats</p>
-                    {selectedSeats.length > 0 ? (
-                      <ul className="flex flex-wrap gap-2">
-                        {[...selectedSeats].sort().map((seatId) => (
-                          <li
-                            key={seatId}
-                            className="border border-flame bg-obsidian px-3 py-1.5 text-sm font-semibold"
-                          >
-                            {seatId}
-                          </li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <p className="text-sm text-white/40">
-                        No seats selected yet.
-                      </p>
-                    )}
-                    {errors.seats && (
-                      <p className="mt-2 flex items-center gap-2 text-sm text-flame">
-                        <AlertCircle size={16} aria-hidden="true" />
-                        {errors.seats}
-                      </p>
-                    )}
-                  </div>
-
-                  <div>
-                    <label htmlFor="name" className={labelStyle}>
-                      Full name
-                    </label>
-                    <input
-                      id="name"
-                      type="text"
-                      autoComplete="name"
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      placeholder="Your name"
-                      aria-invalid={errors.name ? 'true' : 'false'}
-                      aria-describedby={errors.name ? 'name-error' : undefined}
-                      className={`${inputStyle} ${
-                        errors.name ? 'border-flame' : 'border-white/10'
-                      }`}
-                    />
-                    {errors.name && (
-                      <p
-                        id="name-error"
-                        className="mt-2 flex items-center gap-2 text-sm text-flame"
-                      >
-                        <AlertCircle size={16} aria-hidden="true" />
-                        {errors.name}
-                      </p>
-                    )}
-                  </div>
-
-                  <div>
-                    <label htmlFor="reg-email" className={labelStyle}>
-                      Email
-                    </label>
-                    <input
-                      id="reg-email"
-                      type="email"
-                      autoComplete="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="you@example.com"
-                      aria-invalid={errors.email ? 'true' : 'false'}
-                      aria-describedby={errors.email ? 'reg-email-error' : undefined}
-                      className={`${inputStyle} ${
-                        errors.email ? 'border-flame' : 'border-white/10'
-                      }`}
-                    />
-                    {errors.email && (
-                      <p
-                        id="reg-email-error"
-                        className="mt-2 flex items-center gap-2 text-sm text-flame"
-                      >
-                        <AlertCircle size={16} aria-hidden="true" />
-                        {errors.email}
-                      </p>
-                    )}
-                  </div>
-
-                  <button
-                    type="submit"
-                    className="group inline-flex w-full items-center justify-center gap-2 rounded-full bg-flame px-8 py-4 font-semibold text-white transition-colors duration-200 hover:bg-white hover:text-obsidian"
-                  >
-                    Register
-                    <ArrowUpRight
-                      size={20}
-                      className="transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5"
-                    />
-                  </button>
-
-                  {submitted && (
-                    <p
-                      role="status"
-                      className="border border-flame/50 bg-obsidian px-4 py-3 text-sm text-white/70"
-                    >
-                      Your details look valid, but registration is not
-                      connected yet. Nothing was sent or saved, and no seats
-                      were reserved.
+                <p className="text-sm text-white/70">
+                  Seats:{' '}
+                  <span className="font-mono text-flame">
+                    {confirmation.registration.seats.join(', ')}
+                  </span>
+                </p>
+                <div className="border border-white/10 bg-obsidian p-3 text-xs text-white/70">
+                  Email status:{' '}
+                  <span className="font-semibold uppercase text-white">
+                    {confirmation.email_status}
+                  </span>
+                  {confirmation.email_status === 'failed' && (
+                    <p className="mt-1 text-white/50">
+                      Your seats are reserved, though the confirmation email could not be sent.
                     </p>
                   )}
-                </form>
-              )}
-            </div>
-          </aside>
-        </section>
+                  {confirmation.email_status === 'simulated' && (
+                    <p className="mt-1 text-white/50">
+                      Email simulated in development mode (SMTP not configured).
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setConfirmation(null)}
+                  className="w-full border border-white/15 px-4 py-2.5 text-xs font-semibold uppercase tracking-[0.2em] hover:border-flame hover:text-flame"
+                >
+                  Book More Seats
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleRegister} className="space-y-5">
+                <h2 className="font-display text-xl font-bold uppercase">Complete Registration</h2>
+
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-[0.2em] text-white/50">
+                    Selected Seats ({selectedSeats.length}/{MAX_SEATS})
+                  </p>
+                  <p className="mt-1 font-mono text-sm text-flame">
+                    {selectedSeats.length > 0 ? selectedSeats.join(', ') : 'None selected'}
+                  </p>
+                </div>
+
+                {bookingError && (
+                  <div className="border border-flame/50 bg-flame/10 p-3 text-xs text-flame">
+                    {bookingError}
+                  </div>
+                )}
+
+                <div>
+                  <label className="mb-2 block text-xs font-semibold uppercase tracking-[0.2em] text-white/60">
+                    Full Name
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={attendeeName}
+                    onChange={(e) => setAttendeeName(e.target.value)}
+                    className="w-full border border-white/10 bg-obsidian px-4 py-3 text-sm text-white focus:border-flame focus:outline-none"
+                    placeholder="Rahul Sharma"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-2 block text-xs font-semibold uppercase tracking-[0.2em] text-white/60">
+                    Email Address
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={attendeeEmail}
+                    onChange={(e) => setAttendeeEmail(e.target.value)}
+                    className="w-full border border-white/10 bg-obsidian px-4 py-3 text-sm text-white focus:border-flame focus:outline-none"
+                    placeholder="rahul@example.com"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={submitting || selectedSeats.length === 0}
+                  className="w-full rounded-full bg-flame px-6 py-3 text-sm font-semibold text-white transition-colors hover:bg-white hover:text-obsidian disabled:cursor-not-allowed disabled:bg-white/10 disabled:text-white/30"
+                >
+                  {submitting ? 'Booking...' : 'Confirm Registration'}
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
       </main>
 
       <Footer />

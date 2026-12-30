@@ -1,25 +1,29 @@
 import { Link } from 'react-router-dom'
 import { ArrowUpRight, Clock, MapPin } from 'lucide-react'
-import { parseDate } from '../utils/dates'
 
 function EventCard({ event }) {
-  const date = parseDate(event.date)
+  const date = new Date(event.starts_at)
   const day = String(date.getDate()).padStart(2, '0')
-  const month = date.toLocaleDateString('en-US', { month: 'short' })
-  const year = date.getFullYear()
+  const month = date.toLocaleDateString('en-US', { month: 'short', timeZone: event.timezone || 'Asia/Kolkata' })
+  const year = date.toLocaleDateString('en-US', { year: 'numeric', timeZone: event.timezone || 'Asia/Kolkata' })
+  const timeLabel = date.toLocaleTimeString('en-US', {
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZone: event.timezone || 'Asia/Kolkata',
+  })
 
-  const soldOut = event.spotsLeft === 0
-  const almostFull = !soldOut && event.spotsLeft <= 20
-  const filledPercent = Math.round(
-    ((event.capacity - event.spotsLeft) / event.capacity) * 100
-  )
+  const spotsLeft = event.available_seat_count ?? 0
+  const capacity = event.capacity ?? 0
+  const soldOut = spotsLeft === 0
+  const almostFull = !soldOut && spotsLeft <= 20
+  const filledPercent = capacity > 0 ? Math.round(((capacity - spotsLeft) / capacity) * 100) : 0
 
   return (
     <article className="group flex flex-col border border-white/10 bg-charcoal p-7 transition-colors duration-300 hover:border-flame">
-      {/* Top row: category + date */}
+      {/* Top row: seating mode + date */}
       <div className="flex items-start justify-between gap-4">
         <p className="text-xs font-semibold uppercase tracking-[0.25em] text-flame">
-          {event.category}
+          {event.seating_mode === 'standard' ? 'Standard Seating' : 'Custom Seating'}
         </p>
 
         <div className="text-right leading-none">
@@ -45,11 +49,11 @@ function EventCard({ event }) {
       <ul className="mt-8 space-y-3 border-t border-white/10 pt-6 text-sm text-white/70">
         <li className="flex items-center gap-3">
           <Clock size={16} className="shrink-0 text-flame" aria-hidden="true" />
-          {event.time}
+          {timeLabel} ({event.timezone || 'Asia/Kolkata'})
         </li>
         <li className="flex items-center gap-3">
           <MapPin size={16} className="shrink-0 text-flame" aria-hidden="true" />
-          {event.location}
+          {event.venue}
         </li>
       </ul>
 

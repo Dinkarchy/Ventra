@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { Eye, EyeOff, AlertCircle, ArrowUpRight } from 'lucide-react'
 import Navbar from '../components/Navbar'
 import Footer from '../components/Footer'
+import api from '../services/api'
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
@@ -10,11 +11,14 @@ const inputStyle =
   'w-full border bg-charcoal px-4 py-4 text-white placeholder:text-white/30 transition-colors duration-200 focus:border-flame focus:outline-none'
 
 function Login() {
+  const navigate = useNavigate()
+
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [errors, setErrors] = useState({})
-  const [submitted, setSubmitted] = useState(false)
+  const [formError, setFormError] = useState('')
+  const [loading, setLoading] = useState(false)
 
   const validate = () => {
     const next = {}
@@ -32,13 +36,32 @@ function Login() {
     return next
   }
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault()
+
     const next = validate()
     setErrors(next)
+    setFormError('')
 
-    // Frontend only: the backend login route does not exist yet.
-    setSubmitted(Object.keys(next).length === 0)
+    if (Object.keys(next).length > 0) return
+
+    setLoading(true)
+
+    try {
+      await api.post('/auth/login', {
+        email: email.trim(),
+        password,
+      })
+
+      navigate('/dashboard', { replace: true })
+    } catch (error) {
+      setFormError(
+        error.response?.data?.message ||
+        'Unable to connect to the server. Please try again.'
+      )
+    } finally {
+      setLoading(false)
+    }
   }
 
   return (
@@ -46,7 +69,6 @@ function Login() {
       <Navbar />
 
       <main className="mx-auto grid max-w-7xl gap-16 px-6 py-16 lg:grid-cols-2 lg:items-center lg:py-28">
-        {/* Left: brand statement */}
         <div>
           <p className="flex items-center gap-4 text-xs font-semibold uppercase tracking-[0.3em] text-flame sm:text-sm">
             <span aria-hidden="true" className="h-px w-12 bg-flame" />
@@ -64,10 +86,8 @@ function Login() {
           </p>
         </div>
 
-        {/* Right: form */}
-        <div className="border border-white/10 bg-obsidian p-0 sm:p-2 lg:max-w-md lg:justify-self-end lg:w-full">
+        <div className="border border-white/10 bg-obsidian p-0 sm:p-2 lg:w-full lg:max-w-md lg:justify-self-end">
           <form onSubmit={handleSubmit} noValidate className="space-y-6">
-            {/* Email */}
             <div>
               <label
                 htmlFor="email"
@@ -75,12 +95,17 @@ function Login() {
               >
                 Email
               </label>
+
               <input
                 id="email"
                 type="email"
                 autoComplete="email"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => {
+                  setEmail(e.target.value)
+                  setErrors((previous) => ({ ...previous, email: '' }))
+                  setFormError('')
+                }}
                 placeholder="you@example.com"
                 aria-invalid={errors.email ? 'true' : 'false'}
                 aria-describedby={errors.email ? 'email-error' : undefined}
@@ -88,6 +113,7 @@ function Login() {
                   errors.email ? 'border-flame' : 'border-white/10'
                 }`}
               />
+
               {errors.email && (
                 <p
                   id="email-error"
@@ -99,7 +125,6 @@ function Login() {
               )}
             </div>
 
-            {/* Password */}
             <div>
               <label
                 htmlFor="password"
@@ -107,13 +132,18 @@ function Login() {
               >
                 Password
               </label>
+
               <div className="relative">
                 <input
                   id="password"
                   type={showPassword ? 'text' : 'password'}
                   autoComplete="current-password"
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  onChange={(e) => {
+                    setPassword(e.target.value)
+                    setErrors((previous) => ({ ...previous, password: '' }))
+                    setFormError('')
+                  }}
                   placeholder="Your password"
                   aria-invalid={errors.password ? 'true' : 'false'}
                   aria-describedby={errors.password ? 'password-error' : undefined}
@@ -121,6 +151,7 @@ function Login() {
                     errors.password ? 'border-flame' : 'border-white/10'
                   }`}
                 />
+
                 <button
                   type="button"
                   onClick={() => setShowPassword((show) => !show)}
@@ -130,6 +161,7 @@ function Login() {
                   {showPassword ? <EyeOff size={20} /> : <Eye size={20} />}
                 </button>
               </div>
+
               {errors.password && (
                 <p
                   id="password-error"
@@ -143,24 +175,26 @@ function Login() {
 
             <button
               type="submit"
-              className="group inline-flex w-full items-center justify-center gap-2 rounded-full bg-flame px-8 py-4 font-semibold text-white transition-colors duration-200 hover:bg-white hover:text-obsidian"
+              disabled={loading}
+              className="group inline-flex w-full items-center justify-center gap-2 rounded-full bg-flame px-8 py-4 font-semibold text-white transition-colors duration-200 hover:bg-white hover:text-obsidian disabled:cursor-not-allowed disabled:opacity-60"
             >
-              Log in
-              <ArrowUpRight
-                size={20}
-                className="transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5"
-              />
+              {loading ? 'Logging in...' : 'Log in'}
+
+              {!loading && (
+                <ArrowUpRight
+                  size={20}
+                  className="transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5"
+                />
+              )}
             </button>
 
-            {/* Honest status message */}
-            {submitted && (
+            {formError && (
               <p
-                role="status"
-                className="border border-flame/50 bg-charcoal px-4 py-3 text-sm text-white/70"
+                role="alert"
+                className="flex items-start gap-2 border border-flame/50 bg-charcoal px-4 py-3 text-sm text-flame"
               >
-                Your details look valid, but login is not connected yet.
-                Nothing was sent anywhere. Organizer accounts arrive with the
-                backend phase.
+                <AlertCircle size={16} className="mt-0.5 shrink-0" />
+                {formError}
               </p>
             )}
           </form>
